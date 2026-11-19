@@ -4,11 +4,12 @@ import { CirclePlus, KeyRound, ShieldPlus, Tag, X } from 'lucide-vue-next';
 
 import type { CertificatePolicyItem, DnsZoneGroup, KeyCurveName, KeyType, SelectableDnsZone } from '@/api/types';
 import { displayDnsName } from '@/utils/certificates';
-import { createCertificateName, createDelegatedDnsAlias } from '@/utils/dnsNames';
+import { createCertificateName, createDelegatedDnsAlias, getNsDelegatedDomain } from '@/utils/dnsNames';
 
 import AdvancedCertificateOptions from './AdvancedCertificateOptions.vue';
 import DelegatedDnsNameEditor from './DelegatedDnsNameEditor.vue';
 import ManagedDnsNameEditor from './ManagedDnsNameEditor.vue';
+import NsDelegatedDnsNameEditor from './NsDelegatedDnsNameEditor.vue';
 import SearchableZoneSelect from './SearchableZoneSelect.vue';
 
 const props = defineProps<{
@@ -75,8 +76,9 @@ const form = reactive({
   tags: [] as CertificateTagInput[],
 });
 
+const nsDelegatedDomain = computed(() => form.issueMode === 'managed' ? getNsDelegatedDomain(selectedZone.value) : '');
 const activeIssueMode = computed(() => issueModeOptions[form.issueMode]);
-const dnsNameEditorComponent = computed(() => activeIssueMode.value.editor);
+const dnsNameEditorComponent = computed(() => nsDelegatedDomain.value ? NsDelegatedDnsNameEditor : activeIssueMode.value.editor);
 const customCertificateName = computed(() => form.certificateName.trim());
 const defaultCertificateName = computed(() => (form.dnsNames.length > 0 ? createCertificateName(form.dnsNames[0]) : ''));
 const effectiveCertificateName = computed(() => (form.useAdvancedOptions && customCertificateName.value ? customCertificateName.value : defaultCertificateName.value));
@@ -90,6 +92,11 @@ const delegatedDnsAlias = computed(() => (activeIssueMode.value.useGeneratedDnsA
 const submitValidationMessage = computed(() => {
   if (form.dnsNames.length === 0) {
     return 'Add at least one DNS name.';
+  }
+
+  if (nsDelegatedDomain.value && form.dnsNames.some((name) =>
+    name.toLowerCase() !== nsDelegatedDomain.value && name.toLowerCase() !== `*.${nsDelegatedDomain.value}`)) {
+    return `This challenge zone can validate only ${nsDelegatedDomain.value} and *.${nsDelegatedDomain.value}.`;
   }
 
   return certificateNameError.value || keyOptionError.value || tagError.value;
@@ -110,6 +117,14 @@ const issueStatusLabel = computed(() => {
 const dnsNamesSummary = computed(() => {
   if (form.dnsNames.length === 0) {
     return 'None added';
+  }
+
+  if (nsDelegatedDomain.value) {
+    if (form.dnsNames.length === 2) {
+      return 'Domain + wildcard';
+    }
+
+    return form.dnsNames[0]?.startsWith('*.') ? 'Wildcard' : 'Root domain';
   }
 
   const firstDnsName = displayDnsName(form.dnsNames[0]);
@@ -144,7 +159,13 @@ watch(
 
 watch(
   selectedZone,
-  (zone) => {
+  (zone, previousZone) => {
+    // An NS-delegated challenge zone only supports its own parent and wildcard.
+    // Do not carry over certificate names when switching to or from one.
+    if (form.issueMode === 'managed' && (getNsDelegatedDomain(zone) || getNsDelegatedDomain(previousZone))) {
+      form.dnsNames = [];
+    }
+
     if (activeIssueMode.value.useSelectedZoneProvider) {
       form.dnsProviderName = zone?.dnsProviderName ?? '';
     } else if (form.dnsNames.length === 0) {

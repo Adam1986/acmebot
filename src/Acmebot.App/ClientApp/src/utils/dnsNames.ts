@@ -39,6 +39,26 @@ export function createManagedDnsName(recordName: string, zone: SelectableDnsZone
   return `${record}.${zoneName}`;
 }
 
+// An Azure DNS zone named _acme-challenge.example.org validates the parent
+// domain and its wildcard through TXT records at the zone apex (@).
+export function getNsDelegatedDomain(zone: SelectableDnsZone | null): string {
+  if (zone?.dnsProviderName !== 'Azure DNS') {
+    return '';
+  }
+
+  const prefix = '_acme-challenge.';
+  const zoneName = toAsciiDnsName(zone.name);
+
+  if (!zoneName.startsWith(prefix)) {
+    return '';
+  }
+
+  const domain = zoneName.slice(prefix.length);
+  const validation = validateDnsName(domain, 'DNS zone', false);
+
+  return validation.message ? '' : validation.value;
+}
+
 export function createCertificateName(dnsName: string): string {
   return dnsName.replaceAll('*', 'wildcard').replaceAll('.', '-');
 }
